@@ -78,7 +78,6 @@ def ltas_distance(a, b, sr):
 
 def bench(model, voices, pkg, out_prefix):
     """Runs in its own process so peak memory is this model's alone."""
-    import resource
     t0 = time.time()
     tts = make_tts(model, voices, pkg)
     load_s = time.time() - t0
@@ -95,7 +94,12 @@ def bench(model, voices, pkg, out_prefix):
             res["items"].append({"sid": sid, "i": i, "sr": sr, "seconds": len(x) / sr, "rms": float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0,
                                  "finite": bool(np.isfinite(x).all()), "gen_s": dt})
     res["rtf"] = time_total / max(audio_total, 1e-9)
-    res["peak_rss_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    # VmHWM is this process's own peak; ru_maxrss would also carry over the parent's peak across exec.
+    hwm_kb = 0
+    for line in open("/proc/self/status"):
+        if line.startswith("VmHWM:"):
+            hwm_kb = int(line.split()[1])
+    res["peak_rss_mb"] = hwm_kb / 1024.0
     json.dump(res, open(out_prefix + ".json", "w"))
 
 
