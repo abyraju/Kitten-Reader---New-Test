@@ -227,15 +227,28 @@ def main():
         except Exception as e:                          # noqa: BLE001
             print(f"[{name}] quantization failed: {e}")
 
-    chosen_name, chosen_model, chosen_res = "fp32", full_model, base_res
+    # Measure every candidate (no early exit) so the choice is made on numbers, not on order.
+    rows = [("fp32", full_model, base_res, True)]
     for name, model in candidates:
         got = run_bench(name, model, voices, pkg, work)
         if got is None:
             continue
         res, prefix = got
-        if judge(name, res, prefix, base_res, base_prefix):
-            chosen_name, chosen_model, chosen_res = name, model, res
-            break
+        rows.append((name, model, res, judge(name, res, prefix, base_res, base_prefix)))
+
+    print("\ncandidate         size    rtf   load   peak-mem  sounds-like-fp32")
+    for name, model, res, ok in rows:
+        print(f"{name:<16} {os.path.getsize(model) / 1e6:5.0f}MB {res['rtf']:5.2f} {res['load_s']:5.1f}s {res['peak_rss_mb']:7.0f}MB  {'yes' if ok else 'NO'}")
+
+    # Phones are limited by memory first. Take the lowest-memory candidate that sounds right and is not much
+    # slower than the full model; never one that uses more memory than the full model.
+    fp = base_res
+    eligible = [r for r in rows[1:] if r[3] and r[2]["peak_rss_mb"] <= fp["peak_rss_mb"] * 1.0 and r[2]["rtf"] <= fp["rtf"] * 1.3]
+    if eligible:
+        chosen_name, chosen_model, chosen_res, _ = min(eligible, key=lambda r: r[2]["peak_rss_mb"])
+    else:
+        chosen_name, chosen_model, chosen_res = "fp32", full_model, base_res
+    print(f"Chosen: {chosen_name}")
 
     # 4. The blend mechanism, on the model that will ship.
     n = blend_check(chosen_model, pkg, work, base_prefix)
