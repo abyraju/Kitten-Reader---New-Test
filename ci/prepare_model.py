@@ -76,6 +76,51 @@ def ltas_distance(a, b, sr):
     return float(np.sqrt(np.mean((ltas(a, sr) - ltas(b, sr)) ** 2)))
 
 
+def frames_of(x, n_fft=2048, hop=512):
+    if len(x) < n_fft:
+        x = np.pad(x, (0, n_fft - len(x)))
+    return np.lib.stride_tricks.sliding_window_view(x, n_fft)[::hop] * np.hanning(n_fft)
+
+
+def tonality_p95(x, sr):
+    """How 'whistly' the voiced frames are: strongest spectral peak vs. the median, 1-6 kHz, 95th percentile (dB)."""
+    f = frames_of(x)
+    mag = np.abs(np.fft.rfft(f, axis=1)) + 1e-9
+    freqs = np.fft.rfftfreq(2048, 1.0 / sr)
+    band = mag[:, (freqs >= 1000) & (freqs <= 6000)]
+    energy = np.sqrt((f ** 2).mean(axis=1))
+    voiced = energy > 0.25 * np.median(energy[energy > 0]) if (energy > 0).any() else energy > 0
+    if not voiced.any():
+        return 0.0
+    ratio = 20 * np.log10(band.max(axis=1) / np.median(band, axis=1))
+    return float(np.percentile(ratio[voiced], 95))
+
+
+def hf_share_db(x, sr):
+    """Energy above 4 kHz relative to the total, in dB (higher = brighter / harsher)."""
+    f = frames_of(x)
+    p = (np.abs(np.fft.rfft(f, axis=1)) ** 2).sum(axis=0) + 1e-12
+    freqs = np.fft.rfftfreq(2048, 1.0 / sr)
+    return float(10 * np.log10(p[freqs >= 4000].sum() / p.sum()))
+
+
+def onset_burst_db(x, sr):
+    """Level of the first 120 ms relative to the next 400 ms (a steady 'eee' at the start shows up as a high value)."""
+    a, b = x[: int(0.12 * sr)], x[int(0.12 * sr): int(0.52 * sr)]
+    if len(a) == 0 or len(b) == 0:
+        return 0.0
+    return float(20 * np.log10((np.sqrt(np.mean(a ** 2)) + 1e-9) / (np.sqrt(np.mean(b ** 2)) + 1e-9)))
+
+
+def describe(prefix, res):
+    """Average sound-quality indicators over all test clips of one candidate."""
+    t, h, o = [], [], []
+    for it in res["items"]:
+        x = np.load(f"{prefix}_{it['sid']}_{it['i']}.npy")
+        t.append(tonality_p95(x, it["sr"])); h.append(hf_share_db(x, it["sr"])); o.append(onset_burst_db(x, it["sr"]))
+    return {"tonality": float(np.mean(t)), "hf_share": float(np.mean(h)), "onset": float(np.mean(o))}
+
+
 def bench(model, voices, pkg, out_prefix):
     """Runs in its own process so peak memory is this model's alone."""
     t0 = time.time()
@@ -116,6 +161,7 @@ def judge(name, res, prefix, base_res, base_prefix):
     """True if the candidate sounds like the full-size model."""
     ok = True
     notes = []
+    dists = []
     for it, bit in zip(res["items"], base_res["items"]):
         tag = f"sid{it['sid']}#{it['i']}"
         if not it["finite"] or it["rms"] < 0.01 or it["rms"] > 0.6:
@@ -126,9 +172,11 @@ def judge(name, res, prefix, base_res, base_prefix):
         a = np.load(f"{prefix}_{it['sid']}_{it['i']}.npy")
         b = np.load(f"{base_prefix}_{it['sid']}_{it['i']}.npy")
         d = ltas_distance(a, b, it["sr"])
+        dists.append(d)
         if d > 5.0:
             ok = False; notes.append(f"{tag}: spectrum differs by {d:.1f} dB")
-    print(f"[{name}] {'PASS' if ok else 'FAIL'}  rtf={res['rtf']:.2f} load={res['load_s']:.1f}s peak_rss={res['peak_rss_mb']:.0f}MB  " + "; ".join(notes[:6]))
+    res["ltas_dist"] = float(np.mean(dists)) if dists else 0.0
+    print(f"[{name}] {'PASS' if ok else 'FAIL'}  spectrum-diff(mean)={res['ltas_dist']:.2f}dB  rtf={res['rtf']:.2f} load={res['load_s']:.1f}s peak_rss={res['peak_rss_mb']:.0f}MB  " + "; ".join(notes[:6]))
     return ok
 
 
@@ -240,14 +288,18 @@ def main():
         res, prefix = got
         rows.append((name, model, res, judge(name, res, prefix, base_res, base_prefix)))
 
-    print("\ncandidate         size    rtf   load   peak-mem  sounds-like-fp32")
-    for name, model, res, ok in rows:
-        print(f"{name:<16} {os.path.getsize(model) / 1e6:5.0f}MB {res['rtf']:5.2f} {res['load_s']:5.1f}s {res['peak_rss_mb']:7.0f}MB  {'yes' if ok else 'NO'}")
+    base_d = describe(base_prefix, base_res)
+    print("\ncandidate         size    rtf   load   peak-mem  spectrum-diff  whistle(dB)  bright(dB)  onset(dB)  ok")
+    print(f"{'fp32':<16} {os.path.getsize(full_model) / 1e6:5.0f}MB {base_res['rtf']:5.2f} {base_res['load_s']:5.1f}s {base_res['peak_rss_mb']:7.0f}MB        (ref)    {base_d['tonality']:8.1f}   {base_d['hf_share']:8.1f}   {base_d['onset']:8.1f}  yes")
+    for name, model, res, ok in rows[1:]:
+        d = describe(os.path.join(work, "bench_" + name), res)
+        print(f"{name:<16} {os.path.getsize(model) / 1e6:5.0f}MB {res['rtf']:5.2f} {res['load_s']:5.1f}s {res['peak_rss_mb']:7.0f}MB  {res['ltas_dist']:10.2f}dB  {d['tonality']:8.1f}   {d['hf_share']:8.1f}   {d['onset']:8.1f}  {'yes' if ok else 'NO'}")
 
-    # Phones are limited by memory first. Take the lowest-memory candidate that sounds right and is not much
-    # slower than the full model; never one that uses more memory than the full model.
+    # The full-size model is the reference for sound quality, so it is the default. A smaller model is used only if
+    # it saves a lot of memory (25% or more), is almost indistinguishable (spectrum within 1.5 dB) and is not slower.
     fp = base_res
-    eligible = [r for r in rows[1:] if r[3] and r[2]["peak_rss_mb"] <= fp["peak_rss_mb"] * 1.0 and r[2]["rtf"] <= fp["rtf"] * 1.3]
+    eligible = [r for r in rows[1:] if r[3] and r[2]["peak_rss_mb"] <= fp["peak_rss_mb"] * 0.75
+                and r[2]["ltas_dist"] <= 1.5 and r[2]["rtf"] <= fp["rtf"] * 1.1]
     if eligible:
         chosen_name, chosen_model, chosen_res, _ = min(eligible, key=lambda r: r[2]["peak_rss_mb"])
     else:

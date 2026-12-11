@@ -43,6 +43,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -272,6 +274,10 @@ private fun VoiceDialog(onCast: () -> Unit, onDismiss: () -> Unit) {
     val pauses by ReaderPrefs.pauseScale.collectAsState()
     val multi by ReaderPrefs.multiVoice.collectAsState()
     val emotion by ReaderPrefs.emotion.collectAsState()
+    val bass by ReaderPrefs.bass.collectAsState()
+    val treble by ReaderPrefs.treble.collectAsState()
+    val smooth by ReaderPrefs.smooth.collectAsState()
+    val toneScope = rememberCoroutineScope()
     val selected = ReaderPrefs.effectiveVoice(voices)
     var pickNarrator by remember { mutableStateOf(false) }
     var studio by remember { mutableStateOf(false) }
@@ -313,6 +319,19 @@ private fun VoiceDialog(onCast: () -> Unit, onDismiss: () -> Unit) {
                 Slider(value = speed, onValueChange = { ReaderPrefs.setSpeed((it * 20).roundToInt() / 20f) }, valueRange = 0.6f..1.6f)
                 Text("Pauses: ${(pauses * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
                 Slider(value = pauses, onValueChange = { ReaderPrefs.setPauseScale((it * 10).roundToInt() / 10f) }, valueRange = 0.4f..2.5f)
+                Text("Sound balance", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                Text("Bass: ${"%+.0f".format(bass)} dB", style = MaterialTheme.typography.labelLarge)
+                Slider(value = bass, onValueChange = { ReaderPrefs.setBass(it.roundToInt().toFloat()) }, valueRange = -6f..8f)
+                Text("Treble: ${"%+.0f".format(treble)} dB  (lower it if the voice sounds harsh or metallic)", style = MaterialTheme.typography.labelLarge)
+                Slider(value = treble, onValueChange = { ReaderPrefs.setTreble(it.roundToInt().toFloat()) }, valueRange = -10f..4f)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Smooth (softens sharp, whistly sounds)", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    Switch(checked = smooth, onCheckedChange = { ReaderPrefs.setSmooth(it) })
+                }
+                Row {
+                    TextButton(onClick = { toneScope.launch { audition(selected ?: "af_heart") } }) { Text("▶ Hear a sample") }
+                    TextButton(onClick = { ReaderPrefs.resetTone() }) { Text("Reset") }
+                }
                 Text("Text size: ${(font * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
                 Slider(value = font, onValueChange = { ReaderPrefs.setFontScale((it * 20).roundToInt() / 20f) }, valueRange = 0.8f..1.8f)
                 if (saved == null && selected != null) Text("Using default voice.", style = MaterialTheme.typography.labelSmall)

@@ -42,7 +42,7 @@ import kotlin.math.roundToInt
 
 private const val SAMPLE = "The old lantern flickered, and somebody whispered my name in the dark."
 
-private suspend fun audition(voice: String) {
+internal suspend fun audition(voice: String) {
     try {
         VoicePreview.play(TtsRuntime.synthesize(SAMPLE, voice, ReaderPrefs.speed.value))
     } catch (_: Exception) {

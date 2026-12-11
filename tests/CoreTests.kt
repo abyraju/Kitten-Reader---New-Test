@@ -331,7 +331,7 @@ fun testDialogue() {
 }
 
 fun main() {
-    testDialogue(); testNumbers(); testVoiceMix(); testTrim(); testEmotion(); testSystemAndChunks(); testSpeech(); testSplitter(); testHtml(); testEpub(); testTxt(); testWav()
+    testDialogue(); testNumbers(); testVoiceMix(); testTrim(); testAudioFx(); testEmotion(); testSystemAndChunks(); testSpeech(); testSplitter(); testHtml(); testEpub(); testTxt(); testWav()
     println(if (failures == 0) "\nALL PASSED" else "\n$failures FAILED")
     if (failures > 0) kotlin.system.exitProcess(1)
 }

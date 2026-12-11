@@ -113,3 +113,57 @@ fun testTrim() {
     check("hook", CastVoices.voiceGender("my:Grim") == Gender.MALE)
     CastVoices.genderHook = null
 }
+
+fun testAudioFx() {
+    val sr = 24000
+    fun sine(f: Double, n: Int, rate: Int, a: Float = 0.5f) = FloatArray(n) { (a * Math.sin(2 * Math.PI * f * it / rate)).toFloat() }
+    fun amp(x: FloatArray, f: Double, rate: Int, from: Int, to: Int): Double {           // Goertzel-style single-bin amplitude
+        var re = 0.0; var im = 0.0
+        for (i in from until to) { val w = 2 * Math.PI * f * i / rate; re += x[i] * Math.cos(w); im -= x[i] * Math.sin(w) }
+        return 2 * Math.sqrt(re * re + im * im) / (to - from)
+    }
+    fun db(a: Double, b: Double) = 20 * Math.log10(a / b)
+
+    val up = AudioFx.upsample2(sine(1000.0, 4800, sr))
+    check("upsample doubles length", up.size == 9600)
+    val a1 = amp(up, 1000.0, 48000, 2000, 7000)
+    check("upsample keeps 1 kHz level", Math.abs(a1 - 0.5) < 0.01) { a1.toString() }
+    val img = amp(up, 23000.0, 48000, 2000, 7000)
+    check("image at 23 kHz is >60 dB down", db(img, a1) < -60) { db(img, a1).toString() }
+    val up2 = AudioFx.upsample2(sine(9000.0, 4800, sr))
+    check("9 kHz kept", Math.abs(amp(up2, 9000.0, 48000, 2000, 7000) - 0.5) < 0.02)
+    check("image of 9 kHz at 15 kHz down >55 dB", db(amp(up2, 15000.0, 48000, 2000, 7000), 0.5) < -55) { db(amp(up2, 15000.0, 48000, 2000, 7000), 0.5).toString() }
+
+    fun gainAt(f: Double, tone: Tone): Double {
+        val x = sine(f, 24000, sr, 0.1f)
+        val y = AudioFx.process(DecodedAudio(x, sr), tone)
+        val n = y.samples.size
+        return db(amp(y.samples, f, 48000, n / 4, 3 * n / 4), 0.1)
+    }
+    val flat = Tone(0f, 0f, false)
+    check("flat tone passes 1 kHz", Math.abs(gainAt(1000.0, flat)) < 0.3) { gainAt(1000.0, flat).toString() }
+    check("flat tone passes 6 kHz", Math.abs(gainAt(6000.0, flat)) < 0.4) { gainAt(6000.0, flat).toString() }
+    check("high-pass removes 20 Hz", gainAt(20.0, flat) < -20) { gainAt(20.0, flat).toString() }
+    val cut = Tone(0f, -6f, false)
+    check("treble -6 dB at 9 kHz", Math.abs(gainAt(9000.0, cut) + 6) < 1.0) { gainAt(9000.0, cut).toString() }
+    check("treble cut leaves 500 Hz alone", Math.abs(gainAt(500.0, cut)) < 0.5) { gainAt(500.0, cut).toString() }
+    val bass = Tone(6f, 0f, false)
+    check("bass +6 dB at 80 Hz-ish (100 Hz)", gainAt(100.0, bass) > 3.5) { gainAt(100.0, bass).toString() }
+    check("bass boost leaves 2 kHz alone", Math.abs(gainAt(2000.0, bass)) < 0.5) { gainAt(2000.0, bass).toString() }
+    val smooth = Tone(0f, 0f, true)
+    check("smooth cuts 12 kHz", gainAt(12000.0, smooth) < -6) { gainAt(12000.0, smooth).toString() }
+    check("smooth keeps 1 kHz", Math.abs(gainAt(1000.0, smooth)) < 0.5)
+
+    val clip = FloatArray(4800) { 0.4f }
+    AudioFx.fadeEdges(clip, 24000)
+    check("fade starts and ends at zero", clip.first() == 0f && clip.last() == 0f && clip[2400] == 0.4f)
+    val loud = floatArrayOf(0.5f, 0.95f, -1.4f, 3f)
+    AudioFx.softLimit(loud)
+    check("limiter bounds peaks", loud.all { Math.abs(it) <= 1.0f } && loud[0] == 0.5f) { loud.toList().toString() }
+    check("empty ok", AudioFx.process(DecodedAudio(FloatArray(0), sr), Tone()).sampleRate == 48000)
+    val t = System.nanoTime()
+    AudioFx.process(DecodedAudio(FloatArray(24000 * 10) { (0.3 * Math.sin(it * 0.05)).toFloat() }, sr), Tone())
+    val ms = (System.nanoTime() - t) / 1e6
+    println("  (10 s of audio processed in ${ms.toInt()} ms)")
+    check("fast enough", ms < 1500) { ms.toString() }
+}

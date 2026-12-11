@@ -7,6 +7,7 @@ import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.kittenml.kittentts.core.AudioFx
 import com.kittenml.kittentts.core.CastVoices
 import com.kittenml.kittentts.core.CustomVoice
 import com.kittenml.kittentts.core.DecodedAudio
@@ -140,7 +141,8 @@ object TtsRuntime {
                     throw SynthesisException("Speech failed: ${e.message}")
                 }
                 val trimmed = VoiceMix.trimEdges(audio.samples, audio.sampleRate)
-                DecodedAudio(VoiceMix.pitchShift(trimmed, pitch), audio.sampleRate)
+                // Clean 2x upsampling to 48 kHz (so the phone's own resampler is not used) plus the tone settings.
+                AudioFx.process(DecodedAudio(VoiceMix.pitchShift(trimmed, pitch), audio.sampleRate), ReaderPrefs.tone())
             }
         }
     }
