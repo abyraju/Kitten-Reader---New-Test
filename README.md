@@ -17,6 +17,12 @@ Everything is built by GitHub Actions: open the **Actions** tab → **Build APK*
 After a few minutes, download `KokoroReader.apk` from **Releases → latest** and install it.
 The release notes show the model that was shipped, its size, and its measured speed and memory.
 
+## Updating the app
+
+All builds are signed with the key in `ci/kokoro-reader.jks` (a personal-use key that is public in this repo) and get a
+rising version number, so a new APK installs over the old one. Anyone with this key could sign an app that replaces yours,
+so don't reuse it for anything you publish; make your own key for that.
+
 ## Layout
 
 | Path | What it is |

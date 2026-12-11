@@ -167,3 +167,12 @@ fun testAudioFx() {
     println("  (10 s of audio processed in ${ms.toInt()} ms)")
     check("fast enough", ms < 1500) { ms.toString() }
 }
+
+fun testWavEncode() {
+    val x = FloatArray(1000) { (0.5 * Math.sin(it * 0.1)).toFloat() }
+    val bytes = Wav.encode16(x, 24000)
+    check("wav size", bytes.size == 44 + 2000)
+    val d = Wav.decode(bytes)
+    check("wav roundtrip rate", d.sampleRate == 24000)
+    check("wav roundtrip samples", d.samples.size == 1000 && d.samples.indices.all { Math.abs(d.samples[it] - x[it]) < 0.001f })
+}

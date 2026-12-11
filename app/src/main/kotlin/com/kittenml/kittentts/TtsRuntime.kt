@@ -69,6 +69,7 @@ object TtsRuntime {
     @Volatile private var tts: OfflineTts? = null
     private var app: Context? = null
     private var speakerCount = 0
+    @Volatile private var modelStamp = ""
     private var table: Map<String, Pair<Int, Float>> = emptyMap()      // voice id → (speaker id, pitch)
 
     fun start(context: Context) {
@@ -127,8 +128,12 @@ object TtsRuntime {
 
     // ─── Synthesis ───────────────────────────────────────────────────────────
 
-    /** Blocking native call on a background thread; one at a time. */
-    suspend fun synthesize(text: String, voice: String, speed: Float): DecodedAudio {
+    /** Speech ready to play: the raw voice plus the clean-up and tone settings. */
+    suspend fun synthesize(text: String, voice: String, speed: Float): DecodedAudio =
+        AudioFx.process(synthesizeRaw(text, voice, speed), ReaderPrefs.tone())
+
+    /** The voice exactly as the model produces it (24 kHz), before tone shaping. One native call at a time. */
+    private suspend fun synthesizeRaw(text: String, voice: String, speed: Float): DecodedAudio {
         return withContext(Dispatchers.Default) {
             synthLock.withLock {
                 val engine = tts ?: throw SynthesisException("Voice engine is not ready")
@@ -141,10 +146,59 @@ object TtsRuntime {
                     throw SynthesisException("Speech failed: ${e.message}")
                 }
                 val trimmed = VoiceMix.trimEdges(audio.samples, audio.sampleRate)
-                // Clean 2x upsampling to 48 kHz (so the phone's own resampler is not used) plus the tone settings.
-                AudioFx.process(DecodedAudio(VoiceMix.pitchShift(trimmed, pitch), audio.sampleRate), ReaderPrefs.tone())
+                DecodedAudio(VoiceMix.pitchShift(trimmed, pitch), audio.sampleRate)
             }
         }
+    }
+
+    // ─── Voice samples (cached) ──────────────────────────────────────────────
+
+    const val SAMPLE = "The old lantern flickered, and somebody whispered my name in the dark."
+
+    /** Short audition clip of [voice]. The raw clip is kept on disk, so hearing it again is instant. */
+    suspend fun preview(voice: String): DecodedAudio = AudioFx.process(previewRaw(voice), ReaderPrefs.tone())
+
+    /** The sample exactly as the model made it (24 kHz, no tone shaping): for diagnosing sound problems. */
+    suspend fun previewRaw(voice: String): DecodedAudio {
+        val ctx = app ?: throw SynthesisException("Voice engine is not ready")
+        val file = File(File(ctx.cacheDir, "previews"), previewKey(voice) + ".f32")
+        val cached = withContext(Dispatchers.IO) { readClip(file) }
+        return cached ?: synthesizeRaw(SAMPLE, voice, 1.0f).also { clip ->
+            withContext(Dispatchers.IO) { writeClip(file, clip) }
+        }
+    }
+
+    /** Same sound, same key: built-in voices by name, custom voices by their mix (renaming does not matter). */
+    private fun previewKey(voice: String): String {
+        val custom = _customVoices.value.firstOrNull { it.id == voice }
+        val def = if (custom == null) voice
+        else custom.parts.joinToString(";") { "${it.base}:${"%.4f".format(it.weight)}" } + "|p" + "%.3f".format(custom.pitch)
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest("$modelStamp|$SAMPLE|$def".toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readClip(f: File): DecodedAudio? = try {
+        if (!f.exists()) null else {
+            val bytes = f.readBytes()
+            val bb = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val rate = bb.int
+            val n = (bytes.size - 4) / 4
+            if (rate !in 8000..96000 || n <= 0) null else DecodedAudio(FloatArray(n).also { bb.asFloatBuffer().get(it) }, rate)
+        }
+    } catch (_: Exception) { null }
+
+    private fun writeClip(f: File, clip: DecodedAudio) {
+        try {
+            f.parentFile?.mkdirs()
+            val bb = java.nio.ByteBuffer.allocate(4 + clip.samples.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.putInt(clip.sampleRate)
+            bb.asFloatBuffer().put(clip.samples)
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            tmp.writeBytes(bb.array())
+            tmp.renameTo(f)
+            val all = f.parentFile?.listFiles { x -> x.name.endsWith(".f32") }?.sortedBy { it.lastModified() }.orEmpty()
+            if (all.size > 150) all.take(all.size - 100).forEach { it.delete() }        // keep the cache small
+        } catch (_: Exception) { /* a missing cache only costs time */ }
     }
 
     // ─── Setup ───────────────────────────────────────────────────────────────
@@ -221,9 +275,13 @@ object TtsRuntime {
     private fun unpack(ctx: Context) {
         val dir = modelDir(ctx)
         val stamp = File(dir, ".stamp")
+        // Identify the model package by its size, so app updates that keep the same voice start instantly.
         val version = try {
+            "pkg" + ctx.assets.openFd(ASSET_ZIP).use { it.length }
+        } catch (_: Exception) {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString()
-        } catch (_: Exception) { "1" }
+        }
+        modelStamp = version
         if (stamp.exists() && stamp.readText() == version && File(dir, "voices_base.bin").exists()) return
 
         dir.deleteRecursively()

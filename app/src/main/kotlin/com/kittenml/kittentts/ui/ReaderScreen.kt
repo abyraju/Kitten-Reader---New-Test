@@ -45,6 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.kittenml.kittentts.core.Wav
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -279,6 +283,17 @@ private fun VoiceDialog(onCast: () -> Unit, onDismiss: () -> Unit) {
     val smooth by ReaderPrefs.smooth.collectAsState()
     val toneScope = rememberCoroutineScope()
     val selected = ReaderPrefs.effectiveVoice(voices)
+    val appContext = LocalContext.current
+    val saveClip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
+        if (uri != null) toneScope.launch {
+            try {
+                val clip = TtsRuntime.previewRaw(selected ?: "af_heart")
+                withContext(Dispatchers.IO) {
+                    appContext.contentResolver.openOutputStream(uri)?.use { it.write(Wav.encode16(clip.samples, clip.sampleRate)) }
+                }
+            } catch (_: Exception) { /* nothing to save yet */ }
+        }
+    }
     var pickNarrator by remember { mutableStateOf(false) }
     var studio by remember { mutableStateOf(false) }
     if (pickNarrator) {
@@ -331,6 +346,7 @@ private fun VoiceDialog(onCast: () -> Unit, onDismiss: () -> Unit) {
                 Row {
                     TextButton(onClick = { toneScope.launch { audition(selected ?: "af_heart") } }) { Text("▶ Hear a sample") }
                     TextButton(onClick = { ReaderPrefs.resetTone() }) { Text("Reset") }
+                    TextButton(onClick = { saveClip.launch("voice-test.wav") }) { Text("Save test clip…") }
                 }
                 Text("Text size: ${(font * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
                 Slider(value = font, onValueChange = { ReaderPrefs.setFontScale((it * 20).roundToInt() / 20f) }, valueRange = 0.8f..1.8f)

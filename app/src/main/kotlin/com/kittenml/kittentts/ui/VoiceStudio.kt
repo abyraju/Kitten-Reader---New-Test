@@ -40,11 +40,9 @@ import com.kittenml.kittentts.core.VoicePart
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val SAMPLE = "The old lantern flickered, and somebody whispered my name in the dark."
-
 internal suspend fun audition(voice: String) {
     try {
-        VoicePreview.play(TtsRuntime.synthesize(SAMPLE, voice, ReaderPrefs.speed.value))
+        VoicePreview.play(TtsRuntime.preview(voice))
     } catch (_: Exception) {
         // The engine may still be loading; ignore.
     }

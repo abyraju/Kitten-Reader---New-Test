@@ -14,6 +14,17 @@ class DecodedAudio(val samples: FloatArray, val sampleRate: Int) {
  * claims), plus WAVE_FORMAT_EXTENSIBLE and multi-channel input (mixed down to mono).
  */
 object Wav {
+    /** Mono 16-bit PCM WAV file, for saving a clip the user can play anywhere. */
+    fun encode16(samples: FloatArray, sampleRate: Int): ByteArray {
+        val data = samples.size * 2
+        val bb = java.nio.ByteBuffer.allocate(44 + data).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.put("RIFF".toByteArray()).putInt(36 + data).put("WAVE".toByteArray())
+        bb.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2).putShort(2).putShort(16)
+        bb.put("data".toByteArray()).putInt(data)
+        for (v in samples) bb.putShort((v.coerceIn(-1f, 1f) * 32767f).toInt().toShort())
+        return bb.array()
+    }
+
 
     private const val PCM = 1
     private const val FLOAT = 3
